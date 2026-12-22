@@ -1,4 +1,4 @@
-﻿"""AirHomeCaster — stream Windows system audio to AirPlay devices."""
+"""AirHomeCaster — stream Windows system audio to AirPlay devices."""
 import asyncio
 import json
 import os
@@ -52,7 +52,7 @@ I18N = {
         "conn_ok": "✓ {} connected", "conn_fail": "✗ {} connect failed: {}",
         "conn_to": "→ Connect {} ({}:{}), latency={}ms",
         "disc": "← {} disconnected",
-        "auto_reconnect": "Auto-reconnect ({}/5)…",
+        "auto_reconnect": "Auto-reconnect ({}/8)…",
         "eq_reset": "EQ reset",
         "eq_title": "Equalizer (dB −12…+12)", "reset": "Reset",
         "menu_devices": "Devices", "menu_audio": "Audio", "menu_help": "Help",
@@ -115,7 +115,7 @@ I18N = {
         "conn_ok": "✓ {} 已連線", "conn_fail": "✗ {} 連線失敗：{}",
         "conn_to": "→ 連線 {} ({}:{}), 延遲={}ms",
         "disc": "← {} 已斷線",
-        "auto_reconnect": "自動重連 ({}/5)…",
+        "auto_reconnect": "自動重連 ({}/8)…",
         "eq_reset": "EQ 已重設",
         "eq_title": "等化器 (dB −12…+12)", "reset": "重設",
         "menu_devices": "裝置", "menu_audio": "音訊", "menu_help": "說明",
@@ -521,6 +521,7 @@ class AirHomeCasterApp:
         self.latency_profile = tk.StringVar()
         self._reconnect_jobs = {}
         self._death_counts = {}          # per-device consecutive stream deaths
+        self._fail_counts = {}           # per-device consecutive connect fails
         self._last_underrun_check = 0.0
         self.classifier = DBClassifier()
         self.last_audio_ts = None
@@ -883,6 +884,7 @@ class AirHomeCasterApp:
             jid = self._reconnect_jobs.pop(key, None)
             if jid:
                 self.root.after_cancel(jid)
+            self._fail_counts.pop(key, None)
             self._schedule_status()
             if then_stream and not self.engine.running:
                 self.toggle_stream()
@@ -894,13 +896,19 @@ class AirHomeCasterApp:
             self.log_line(self.tr("conn_fail").format(s.name, s.stats["last_error"]))
             if self.senders.get(key) is s:
                 del self.senders[key]
-            self._schedule_auto_reconnect(key, card, delay=3000, attempt=1)
+            # A timing-out connect attempt leaves the receiver deaf for a
+            # minute or two; retrying every few seconds keeps poisoning it
+            # forever. Back off exponentially, capped at 90 s.
+            fails = self._fail_counts[key] = self._fail_counts.get(key, 0) + 1
+            delay = min(3000 * (2 ** (fails - 1)), 90000)
+            self._schedule_auto_reconnect(key, card, delay=delay, attempt=fails)
 
     def _stop_sender(self, key):
         s = self.senders.pop(key, None)
         job = self._reconnect_jobs.pop(key, None)
         if job:
             self.root.after_cancel(job)
+        self._fail_counts.pop(key, None)
         if s:
             s._stop_requested = True   # don't treat this as a stream death
             try:
@@ -962,7 +970,7 @@ class AirHomeCasterApp:
             self.set_status(self.tr("ready"))
 
     def _schedule_auto_reconnect(self, key, card, delay=4000, attempt=1):
-        if not self.auto_restart or attempt > 5:
+        if not self.auto_restart or attempt > 8:
             return
         card.set_state(self.tr("auto_reconnect").format(attempt), self.C["accent_warn"])
         jid = self.root.after(delay, lambda: self._try_reconnect(key, card))

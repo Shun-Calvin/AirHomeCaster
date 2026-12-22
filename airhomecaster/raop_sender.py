@@ -1,4 +1,4 @@
-﻿"""RAOP (AirPlay v1 audio) sender built on pyatv 0.18 public internals.
+"""RAOP (AirPlay v1 audio) sender built on pyatv 0.18 public internals.
 
 Each device gets its own thread + asyncio loop. PCM frames are pushed into a
 bounded queue by the AudioEngine and consumed as a custom AudioSource.
@@ -20,6 +20,8 @@ from pyatv.protocols.airplay.utils import (
     get_protocol_version,
     pct_to_dbfs,
 )
+from pyatv.protocols.airplay.auth import extract_credentials
+from pyatv.settings import AirPlayVersion
 from pyatv.protocols.raop.protocols import StreamContext, airplayv1, airplayv2
 from pyatv.protocols.raop.stream_client import RaopListener, StreamClient
 from pyatv.protocols.raop import audio_source as audio_source_mod
@@ -248,26 +250,6 @@ class RaopSender:
         connection = await http_connect(host, self.port)
         rtsp = RtspSession(connection)
 
-        service = MutableService(
-            None,            # identifier
-            Protocol.RAOP,
-            self.port,
-            {},              # properties
-            None,            # credentials
-            self.password,   # password
-            True,            # enabled
-        )
-        # AirPlay v1 vs v2 from mdns features (same logic pyatv uses)
-        version = get_protocol_version(service, AirPlayMajorVersion.AirPlayV1)
-        protocol_class = (
-            airplayv1.AirPlayV1
-            if version == AirPlayMajorVersion.AirPlayV1
-            else airplayv2.AirPlayV2
-        )
-        protocol = protocol_class(context, rtsp)
-        client = StreamClient(rtsp, context, protocol, settings)
-        client.listener = _Listener(self)
-
         # mdns TXT properties drive encryption/metadata negotiation; fall back
         # to rtsp info() when the caller didn't supply them
         props = dict(self.props or {})
@@ -278,6 +260,34 @@ class RaopSender:
                     props = {str(k): str(v) for k, v in resp.items()}
             except Exception:
                 props = {}
+
+        service = MutableService(
+            None,            # identifier
+            Protocol.RAOP,
+            self.port,
+            props,           # properties
+            None,            # credentials
+            self.password,   # password
+            True,            # enabled
+        )
+        # Firmware 27.x silently ignores unauthenticated AirPlay v1 SETUP
+        # requests. Follow pyatv's own Auto logic: devices advertising the
+        # CoreUtils pairing feature (ft bit) get v2, which then requires
+        # transient pair-verify credentials derived from the same props.
+        try:
+            context.credentials = extract_credentials(service)
+        except Exception:
+            context.credentials = None
+        version = get_protocol_version(service, AirPlayVersion.Auto)
+        protocol_class = (
+            airplayv1.AirPlayV1
+            if version == AirPlayMajorVersion.AirPlayV1
+            else airplayv2.AirPlayV2
+        )
+        protocol = protocol_class(context, rtsp)
+        client = StreamClient(rtsp, context, protocol, settings)
+        client.listener = _Listener(self)
+
         await client.initialize(props)
 
         self._client = client
