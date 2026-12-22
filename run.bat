@@ -10,8 +10,10 @@ rem --- 1. explicit override (edit this line if needed) ---
 set "PYTHONW_PATH="
 
 rem --- 2. collect candidate pythons that ship with tkinter ---
+rem The bundled venv (.venv next to this script) is tried first.
 set "CANDIDATES="
 for %%D in (
+    "%~dp0.venv\Scripts"
     "%USERPROFILE%\anaconda3"
     "%USERPROFILE%\miniconda3"
     "%ProgramData%\anaconda3"
