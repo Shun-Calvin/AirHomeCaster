@@ -50,6 +50,7 @@ I18N = {
         "need_device": "Connect at least one device first (▶ on a card).",
         "stream_start": "▶ Streaming started", "stream_stop": "■ Streaming stopped",
         "conn_ok": "✓ {} connected", "conn_fail": "✗ {} connect failed: {}",
+        "vpn_hint": "Hint: VPN software (e.g. NordVPN/Surfshark kill-switch) can block AirPlay's UDP replies — disconnect VPNs and retry",
         "conn_to": "→ Connect {} ({}:{}), latency={}ms",
         "disc": "← {} disconnected",
         "auto_reconnect": "Auto-reconnect ({}/8)…",
@@ -113,6 +114,7 @@ I18N = {
         "need_device": "請先按裝置卡上的 ▶ 連接至少一個裝置。",
         "stream_start": "▶ 開始串流", "stream_stop": "■ 停止串流",
         "conn_ok": "✓ {} 已連線", "conn_fail": "✗ {} 連線失敗：{}",
+        "vpn_hint": "提示：VPN 軟件（例如 NordVPN/Surfshark 嘅 kill-switch）會攔截 AirPlay 嘅 UDP 回傳 — 請斷開 VPN 再試",
         "conn_to": "→ 連線 {} ({}:{}), 延遲={}ms",
         "disc": "← {} 已斷線",
         "auto_reconnect": "自動重連 ({}/8)…",
@@ -894,6 +896,8 @@ class AirHomeCasterApp:
                 f"{self.tr('failed')}: {(s.stats['last_error'] or '')[:32]}",
                 self.C["accent_err"])
             self.log_line(self.tr("conn_fail").format(s.name, s.stats["last_error"]))
+            if (s.stats.get("last_error") or "").find("no response") >= 0:
+                self.log_line(self.tr("vpn_hint"))
             if self.senders.get(key) is s:
                 del self.senders[key]
             # A timing-out connect attempt leaves the receiver deaf for a
