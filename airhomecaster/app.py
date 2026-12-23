@@ -901,10 +901,14 @@ class AirHomeCasterApp:
             if self.senders.get(key) is s:
                 del self.senders[key]
             # A timing-out connect attempt leaves the receiver deaf for a
-            # minute or two; retrying every few seconds keeps poisoning it
-            # forever. Back off exponentially, capped at 90 s.
+            # minute or two; retrying sooner than that lands every attempt
+            # on a deaf device. Wait out the deaf window for timeouts and
+            # back off exponentially for everything else.
             fails = self._fail_counts[key] = self._fail_counts.get(key, 0) + 1
-            delay = min(3000 * (2 ** (fails - 1)), 90000)
+            if "no response" in (s.stats.get("last_error") or ""):
+                delay = min(150000 * fails, 300000)
+            else:
+                delay = min(3000 * (2 ** (fails - 1)), 90000)
             self._schedule_auto_reconnect(key, card, delay=delay, attempt=fails)
 
     def _stop_sender(self, key):
