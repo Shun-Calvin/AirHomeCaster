@@ -14,3 +14,7 @@ config.json
 # --- OS ---
 Thumbs.db
 .DS_Store
+
+# pyatv protocol traces (runtime debug output)
+*_pyatv.log
+
