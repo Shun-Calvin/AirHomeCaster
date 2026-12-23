@@ -892,24 +892,17 @@ class AirHomeCasterApp:
                 self.toggle_stream()
                 self.log_line(self.tr("one_click_hint"))
         else:
+            if self.senders.get(key) is not s:
+                return  # already cleaned up by the stream-death path
             card.set_state(
                 f"{self.tr('failed')}: {(s.stats['last_error'] or '')[:32]}",
                 self.C["accent_err"])
             self.log_line(self.tr("conn_fail").format(s.name, s.stats["last_error"]))
-            if (s.stats.get("last_error") or "").find("no response") >= 0:
-                self.log_line(self.tr("vpn_hint"))
-            if self.senders.get(key) is s:
-                del self.senders[key]
-            # A timing-out connect attempt leaves the receiver deaf for a
-            # minute or two; retrying sooner than that lands every attempt
-            # on a deaf device. Wait out the deaf window for timeouts and
-            # back off exponentially for everything else.
-            fails = self._fail_counts[key] = self._fail_counts.get(key, 0) + 1
             if "no response" in (s.stats.get("last_error") or ""):
-                delay = min(150000 * fails, 300000)
-            else:
-                delay = min(3000 * (2 ** (fails - 1)), 90000)
-            self._schedule_auto_reconnect(key, card, delay=delay, attempt=fails)
+                self.log_line(self.tr("vpn_hint"))
+            del self.senders[key]
+            self._schedule_auto_reconnect(
+                key, card, delay=self._retry_delay(key, s), attempt=None)
 
     def _stop_sender(self, key):
         s = self.senders.pop(key, None)
@@ -947,9 +940,8 @@ class AirHomeCasterApp:
         # clean the dead sender out, then reconnect with backoff
         self.senders.pop(key, None)
         card.set_state(self.tr("connecting"), self.C["accent_warn"])
-        delay = min(3000 * self._death_counts[key], 15000)
-        self._schedule_auto_reconnect(key, card, delay=delay,
-                                      attempt=self._death_counts[key])
+        self._schedule_auto_reconnect(
+            key, card, delay=self._retry_delay(key, sender), attempt=None)
 
     def _relax_profile(self):
         """15/20ms keeps dying -> step up to low latency and tell the user."""
@@ -977,9 +969,30 @@ class AirHomeCasterApp:
         else:
             self.set_status(self.tr("ready"))
 
-    def _schedule_auto_reconnect(self, key, card, delay=4000, attempt=1):
+    def _retry_delay(self, key, sender):
+        """Seconds to wait before the next connect attempt.
+
+        A receiver that timed out on SETUP stays deaf for one to two minutes,
+        so retrying sooner lands every attempt on a deaf device and the app
+        can never recover. Timeout-class failures therefore wait out that
+        window; other failures use a quick exponential backoff.
+        """
+        fails = self._fail_counts[key] = self._fail_counts.get(key, 0) + 1
+        error = (sender.stats.get("last_error") or "") if sender else ""
+        if "no response" in error:
+            return min(150000 * fails, 300000)
+        return min(3000 * (2 ** (fails - 1)), 90000)
+
+    def _schedule_auto_reconnect(self, key, card, delay=4000, attempt=None):
+        if attempt is None:
+            attempt = self._fail_counts.get(key, 1)
         if not self.auto_restart or attempt > 8:
             return
+        # one pending job per device; a second scheduler must not create a
+        # second (shorter) timer that cancels the intended long wait
+        existing = self._reconnect_jobs.pop(key, None)
+        if existing:
+            self.root.after_cancel(existing)
         card.set_state(self.tr("auto_reconnect").format(attempt), self.C["accent_warn"])
         jid = self.root.after(delay, lambda: self._try_reconnect(key, card))
         self._reconnect_jobs[key] = jid
