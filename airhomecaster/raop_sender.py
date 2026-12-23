@@ -288,7 +288,28 @@ class RaopSender:
         client = StreamClient(rtsp, context, protocol, settings)
         client.listener = _Listener(self)
 
-        await client.initialize(props)
+        try:
+            await client.initialize(props)
+        except Exception as e:
+            # A half-open session (SETUP1 accepted, audio SETUP timed out) makes
+            # the receiver ignore further SETUP requests for minutes. pyatv only
+            # sends RTSP TEARDOWN from inside send_audio, so release the session
+            # explicitly here before giving up.
+            self.stats["last_error"] = str(e)
+            self.stats["errors"] += 1
+            try:
+                await rtsp.teardown(rtsp.session_id)
+            except Exception:
+                pass
+            try:
+                client.close()
+            except Exception:
+                pass
+            try:
+                connection.close()
+            except Exception:
+                pass
+            raise
 
         self._client = client
         self.connected = True
