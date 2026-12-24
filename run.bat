@@ -48,11 +48,9 @@ exit /b 1
 cd /d "%~dp0"
 rem pythonw.exe cannot finish the AirPlay audio SETUP on some systems: the second
 rem RTSP SETUP never gets a reply, so the device looks unreachable. Run the
-rem console interpreter instead, with its window hidden by a VBS shim.
+rem console interpreter instead, with its window hidden.
 set "PYEXE=!PYTHONW_PATH:pythonw.exe=python.exe"
-if exist "!PYEXE!" (
-    wscript //nologo "%~dp0_launch_hidden.vbs" "!PYEXE!" "%~dp0launch.py"
-) else (
-    start "AirHomeCaster" /D "%~dp0" "!PYTHONW_PATH!" launch.py
-)
+if not exist "!PYEXE!" set "PYEXE=!PYTHONW_PATH!"
+powershell -NoProfile -WindowStyle Hidden -Command "Start-Process -WindowStyle Hidden -FilePath '!PYEXE!' -ArgumentList '%~dp0launch.py' -WorkingDirectory '%~dp0'"
+if errorlevel 1 start "AirHomeCaster" /min /D "%~dp0" "!PYEXE!" launch.py
 exit /b 0
